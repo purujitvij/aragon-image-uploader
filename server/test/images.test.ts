@@ -4,7 +4,7 @@ import type { Server } from 'node:http'
 import { after, before, beforeEach, test } from 'node:test'
 import { app } from '../src/app.ts'
 import { db } from '../src/db.ts'
-import { fakeS3, objects, outage } from './fakeS3.ts'
+import { fakeS3, hooks, objects, outage } from './fakeS3.ts'
 
 const KB = 1024
 const pad = (header: Buffer, size = 50 * KB) => Buffer.concat([header, Buffer.alloc(size - header.length)])
@@ -53,6 +53,7 @@ test('a valid upload is stored and queued, and answers 202 with where to poll', 
   assert.equal(body.originalName, 'photo.jpg')
   assert.equal(body.sizeBytes, jpeg.length)
   assert.deepEqual(body.rejectionReasons, [])
+  assert.deepEqual([body.width, body.height], [null, null], 'not measured yet')
 
   const stored = objects.get(`/images/originals/${body.id}.jpg`)
   assert.deepEqual(stored?.body, jpeg)
@@ -181,4 +182,32 @@ test('deleting an image removes the row and the file', async () => {
   assert.equal((await fetch(`${base}/${id}`, { method: 'DELETE' })).status, 204)
   await assertNothingStored()
   assert.equal((await fetch(`${base}/${id}`, { method: 'DELETE' })).status, 404)
+})
+
+test('a worker cannot swap in a converted file while the image is being deleted', async () => {
+  const { id }: any = await (await upload(heic)).json()
+  let swap: Promise<number> | undefined
+  hooks.beforeDelete = async () => {
+    swap = db('app.images').where({ id }).update({ storage_key: 'converted/new.jpg' }).then((rows) => rows)
+    await new Promise((done) => setTimeout(done, 100)) // time for the swap to land, if nothing stops it
+  }
+  try {
+    assert.equal((await fetch(`${base}/${id}`, { method: 'DELETE' })).status, 204)
+  } finally {
+    delete hooks.beforeDelete
+  }
+  assert.equal(await swap, 0, 'the worker must learn that the image is gone, so it can clean up')
+})
+
+test('if storage is down during a delete, the image stays and can be deleted later', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const { id }: any = await (await upload(jpeg)).json()
+  outage.active = true
+  try {
+    assert.equal((await fetch(`${base}/${id}`, { method: 'DELETE' })).status, 500)
+  } finally {
+    outage.active = false
+  }
+  assert.equal((await fetch(`${base}/${id}`)).status, 200)
+  assert.equal((await fetch(`${base}/${id}`, { method: 'DELETE' })).status, 204)
 })

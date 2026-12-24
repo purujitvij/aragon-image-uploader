@@ -3,31 +3,21 @@ import { Router, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { z } from 'zod'
-import { db } from './db.ts'
+import { db, STATUSES, type ImageRow } from './db.ts'
 import { HttpError } from './httpError.ts'
-import { detectImageType, extensionFor, type ImageType } from './imageType.ts'
+import { detectImageType, extensionFor } from './imageType.ts'
 import { deleteObject, putObject, signedUrl } from './storage.ts'
 
 const MIN_FILE_BYTES = 10 * 1024
 const MAX_FILE_BYTES = 15 * 1024 * 1024
-const STATUSES = ['pending', 'processing', 'accepted', 'rejected', 'failed'] as const
-
-interface ImageRow {
-  id: string
-  original_name: string
-  storage_key: string
-  mime_type: ImageType
-  size_bytes: number
-  status: (typeof STATUSES)[number]
-  rejection_reasons: string[]
-  created_at: Date
-}
 
 const toJson = async (row: ImageRow) => ({
   id: row.id,
   originalName: row.original_name,
   mimeType: row.mime_type,
   sizeBytes: row.size_bytes,
+  width: row.width,
+  height: row.height,
   status: row.status,
   rejectionReasons: row.rejection_reasons,
   createdAt: row.created_at,
@@ -128,10 +118,13 @@ images.get('/:id', async (req, res) => {
   res.json(await toJson(await findImage(req.params.id)))
 })
 
-// File first here too: if the second step fails the row is still there, so the delete can be retried.
+// One transaction, so the row stays locked while its file is deleted: a worker can't swap in a
+// converted file halfway through, and if storage fails the row comes back and the delete can be retried.
 images.delete('/:id', async (req, res) => {
-  const { id, storage_key } = await findImage(req.params.id)
-  await deleteObject(storage_key)
-  await db('app.images').where({ id }).delete()
+  const { id } = await findImage(req.params.id)
+  await db.transaction(async (trx) => {
+    const [deleted] = await trx<ImageRow>('app.images').where({ id }).delete().returning('storage_key')
+    if (deleted) await deleteObject(deleted.storage_key)
+  })
   res.status(204).end()
 })

@@ -1,0 +1,70 @@
+import heicDecode from 'heic-decode'
+import sharp from 'sharp'
+import type { ImageType } from './imageType.ts'
+
+const MIN_SIDE = 512
+const MAX_PIXELS = 50_000_000 // just above a 48 MP phone photo, which already unpacks to about 200 MB
+
+export interface Inspection {
+  width: number | null
+  height: number | null
+  reasons: string[] // why the image is rejected; empty means accepted
+  jpeg?: Buffer // the converted file, when the upload was HEIC
+}
+
+export async function inspect(file: Buffer, type: ImageType): Promise<Inspection> {
+  try {
+    return type === 'image/heic' ? await inspectHeic(file) : await inspectJpegOrPng(file)
+  } catch {
+    return { width: null, height: null, reasons: ['UNREADABLE'] }
+  }
+}
+
+async function inspectJpegOrPng(file: Buffer): Promise<Inspection> {
+  const image = sharp(file, { failOn: 'error', limitInputPixels: false }) // checkSize does the limiting
+  const { width, height } = (await image.metadata()).autoOrient
+  const reasons = checkSize(width, height)
+  if (!reasons.length) await image.stats() // reads every pixel, so a file that was cut short fails here
+  return { width, height, reasons }
+}
+
+// sharp's prebuilt binaries can't read HEIC, so libheif (as WebAssembly) unpacks it and sharp writes the JPEG.
+// ponytail: this drops the Display P3 profile, so vivid colours fade slightly. Copy the profile across if that matters.
+async function inspectHeic(file: Buffer): Promise<Inspection> {
+  if (isCutShort(file)) throw new Error('HEIC file is incomplete')
+  const images = await heicDecode.all({ buffer: file })
+  try {
+    const { width, height } = images[0]!
+    const reasons = checkSize(width, height)
+    if (reasons.includes('RESOLUTION_TOO_HIGH')) return { width, height, reasons }
+
+    // Converted even when it's too small: most browsers can't show HEIC, and rejected images need a preview too.
+    const { data } = await images[0]!.decode()
+    const jpeg = await sharp(data, { raw: { width, height, channels: 4 } }).removeAlpha().jpeg({ quality: 90 }).toBuffer()
+    return { width, height, reasons, jpeg }
+  } finally {
+    images.dispose()
+  }
+}
+
+// libheif paints over missing data instead of failing, so incomplete files have to be caught here.
+// A HEIC is a row of boxes that each state their own length: in a cut-off file, one runs past the end.
+// Only the boxes that make up the picture count, since some phones append data of their own.
+function isCutShort(file: Buffer) {
+  let start = 0
+  while (start + 16 <= file.length) {
+    const type = file.toString('latin1', start + 4, start + 8)
+    const size = file.readUInt32BE(start)
+    const length = size === 1 ? Number(file.readBigUInt64BE(start + 8)) : size // 1 means a 64-bit length follows
+    if (start + length > file.length) return ['ftyp', 'meta', 'mdat'].includes(type)
+    if (length < 8) return false // 0 means "to the end of the file"; anything else isn't a box
+    start += length
+  }
+  return false
+}
+
+function checkSize(width: number, height: number) {
+  if (width * height > MAX_PIXELS) return ['RESOLUTION_TOO_HIGH']
+  if (Math.min(width, height) < MIN_SIDE) return ['RESOLUTION_TOO_LOW']
+  return []
+}

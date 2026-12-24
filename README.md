@@ -2,7 +2,7 @@
 
 Upload photos and see them sorted into Accepted or Rejected, with the reasons.
 
-## Run the API
+## Run it
 
 Needs Node 26+, Postgres and an S3-compatible bucket (this project uses Supabase for both).
 
@@ -11,7 +11,8 @@ cd server
 npm install
 cp .env.example .env    # fill in the database password and S3 keys
 npm run migrate
-npm run dev             # http://localhost:3000
+npm run dev             # API on http://localhost:3000
+npm run worker          # in a second terminal; start more to process faster
 ```
 
 Tests need a local Postgres with a database called `aragon_image_uploader_test`:
@@ -31,13 +32,26 @@ npm test
 | `DELETE /api/images/:id` | `204`, or `404` |
 
 An image's `status` is `pending`, `processing`, `accepted`, `rejected` or `failed`.
+`rejected` comes with `rejectionReasons`. `failed` means we couldn't check the image, not that anything is wrong with it.
 Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`.
+
+## Rejection reasons
+
+| Reason | Rule |
+|---|---|
+| `RESOLUTION_TOO_LOW` | The short side is under 512 px |
+| `RESOLUTION_TOO_HIGH` | Over 50 megapixels. A safety limit, checked before the image is unpacked into memory |
+| `UNREADABLE` | The file is damaged or incomplete |
 
 ## Decisions
 
 - **One file per request.** Each file gets its own status code, progress and retry, so one bad file can't fail a batch.
 - **202, then poll.** The request only does the cheap checks (file signature and size). Decoding and face detection are slow, so they happen outside it.
 - **The images table is the queue.** `status = 'pending'` is the backlog, so there is no second system to run or keep in sync.
+- **Workers claim with `FOR UPDATE SKIP LOCKED`.** Several can run side by side and never take the same image.
+- **One timestamp covers crashes and retries.** Claiming an image moves its `run_after` two minutes ahead, so if the worker dies the image frees itself. Errors such as a storage outage use the same field as a retry delay, and the third failure is final.
+- **A slow worker can't undo a newer result.** Results are only saved if the attempt number still matches.
+- **HEIC is converted by libheif, then sharp.** sharp's prebuilt binaries can't read HEIC. The JPEG replaces the original, since most browsers can't show HEIC.
 - **Files refused at the door are never stored.** An unsupported type or a bad size gets a 4xx, and nothing is written to the bucket or the database.
 - **The file's signature decides its type.** The name and `Content-Type` come from the client, so neither is trusted, and storage keys are generated.
 - **Private bucket, signed links.** Links expire after an hour.
@@ -48,3 +62,5 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 
 - No sign-in: anyone who can reach the API can list and delete images.
 - Rate limits are counted per process.
+- Converted HEICs lose their wide-colour profile, so vivid colours can look slightly duller.
+- The largest HEICs (48 MP) take about 1.5 s and 1 GB of memory each, so size worker machines for that.

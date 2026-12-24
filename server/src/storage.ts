@@ -7,12 +7,19 @@ const s3 = new S3Client({
   region: config.S3_REGION,
   endpoint: config.S3_ENDPOINT,
   forcePathStyle: Boolean(config.S3_ENDPOINT),
-  requestChecksumCalculation: 'WHEN_REQUIRED', // S3-compatible services don't all support the newer default
+  // S3-compatible services don't all support the newer checksum defaults.
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
   credentials: { accessKeyId: config.S3_ACCESS_KEY_ID, secretAccessKey: config.S3_SECRET_ACCESS_KEY },
 })
 
 export const putObject = (Key: string, Body: Buffer, ContentType: string) =>
   s3.send(new PutObjectCommand({ Bucket, Key, Body, ContentType }))
+
+export async function getObject(Key: string) {
+  const { Body } = await s3.send(new GetObjectCommand({ Bucket, Key }))
+  return Buffer.from(await Body!.transformToByteArray())
+}
 
 export const deleteObject = (Key: string) => s3.send(new DeleteObjectCommand({ Bucket, Key }))
 

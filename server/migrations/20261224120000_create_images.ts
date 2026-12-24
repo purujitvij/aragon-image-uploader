@@ -15,7 +15,7 @@ export async function up(knex: Knex) {
       check ((status = 'rejected') = (cardinality(rejection_reasons) > 0))
     );
 
-    -- Serves the Accepted/Rejected lists (newest first) and, read backwards, the oldest pending job.
+    -- Serves the Accepted and Rejected lists, newest first.
     create index images_status_id_idx on app.images (status, id desc);
 
     alter table app.images enable row level security;
