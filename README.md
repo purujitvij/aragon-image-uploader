@@ -44,6 +44,10 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 | `UNREADABLE` | The file is damaged or incomplete |
 | `BLURRY` | Sharpness score under 60. In a 15-photo sample, clearly blurred or shaken copies scored 29 or less and untouched photos 206 or more |
 | `TOO_SIMILAR` | The fingerprint differs from an accepted image's in 8 bits or fewer, out of 64. In testing, no two different photos came that close in about 35,000 pairs |
+| `MULTIPLE_FACES` | More than one face, however small |
+| `FACE_TOO_SMALL` | The only face is narrower than 10% of the photo's short side |
+
+Photos without a face are accepted: the brief only rules out several faces and small ones.
 
 To see how your own photos score before changing a threshold (nothing is uploaded):
 
@@ -65,6 +69,9 @@ npm run scores -- ~/Pictures/test/*
 - **Similar photos are found with a perceptual hash (pHash).** Resized, recompressed, recoloured or lightly trimmed copies still match. The more common dHash gave false matches on plain photos such as skies.
 - **Accepting an image takes a short database lock.** Otherwise two similar photos processed at the same moment would each find no match, and both would be accepted.
 - **Fingerprints are compared with a plain scan.** That takes about 0.15 s per million images and needs no extension. pgvector's Hamming index is the next step.
+- **Faces are found on our own machine.** YuNet, a 230 KB model from OpenCV (MIT licence, in `server/models`), runs inside the worker at about 30 ms per photo. There is no paid API, and photos aren't sent to one.
+- **Each photo is searched at two sizes.** The model only knows faces from about 10 to 300 px. The small size finds close-ups and the large one finds people far away; each misses photos that the other gets right.
+- **Checks run cheapest first and stop at the first problem**, so an image is rejected for one reason at a time.
 - **Files refused at the door are never stored.** An unsupported type or a bad size gets a 4xx, and nothing is written to the bucket or the database.
 - **The file's signature decides its type.** The name and `Content-Type` come from the client, so neither is trusted, and storage keys are generated.
 - **Private bucket, signed links.** Links expire after an hour.
@@ -76,7 +83,8 @@ npm run scores -- ~/Pictures/test/*
 - No sign-in: anyone who can reach the API can list and delete images.
 - Rate limits are counted per process.
 - Blur is judged on the whole picture, so a blurry face passes if something else in the photo is sharp.
+- Pets, dolls and people in posters can count as faces.
 - Copies cropped by about 5% or more on each side often get through, and mirrored copies always do.
 - When similar photos are uploaded together, the first one processed is kept, which may not be the best one.
 - Converted HEICs lose their wide-colour profile, so vivid colours can look slightly duller.
-- The largest HEICs (48 MP) take about 3 s and 1.3 GB of memory each, so size worker machines for that.
+- The largest HEICs (48 MP) take about 4 s and 1.5 GB of memory each, so size worker machines for that.

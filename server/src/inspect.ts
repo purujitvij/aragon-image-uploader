@@ -1,11 +1,13 @@
 import heicDecode from 'heic-decode'
 import sharp, { type Sharp } from 'sharp'
+import { findFaces } from './faces.ts'
 import { fingerprint } from './fingerprint.ts'
 import type { ImageType } from './imageType.ts'
 import { sharpness } from './sharpness.ts'
 
 const MIN_SIDE = 512
 const MIN_SHARPNESS = 60
+const MIN_FACE_WIDTH = 0.1 // of the photo's short side
 const MAX_PIXELS = 50_000_000 // just above a 48 MP phone photo, which already unpacks to about 200 MB
 
 export interface Inspection {
@@ -13,6 +15,7 @@ export interface Inspection {
   height: number | null
   reasons: string[] // why the image is rejected; empty means accepted
   sharpness?: number // missing when the image was rejected before this was measured
+  faces?: number[] // the width of each face, as a fraction of the photo's short side
   fingerprint?: string // only for images that pass, to compare with the ones already accepted
   jpeg?: Buffer // the converted file, when the upload was HEIC
 }
@@ -73,7 +76,11 @@ function isCutShort(file: Buffer) {
 async function checkContent(image: Sharp) {
   const score = await sharpness(image)
   if (score < MIN_SHARPNESS) return { sharpness: score, reasons: ['BLURRY'] }
-  return { sharpness: score, reasons: [], fingerprint: await fingerprint(image) }
+
+  const faces = await findFaces(image)
+  if (faces.length > 1) return { sharpness: score, faces, reasons: ['MULTIPLE_FACES'] }
+  if (faces.length === 1 && faces[0]! < MIN_FACE_WIDTH) return { sharpness: score, faces, reasons: ['FACE_TOO_SMALL'] }
+  return { sharpness: score, faces, reasons: [], fingerprint: await fingerprint(image) }
 }
 
 function checkSize(width: number, height: number) {

@@ -11,9 +11,10 @@ for (const path of process.argv.slice(2)) {
     console.log(`${path}: not a JPG, PNG or HEIC`)
     continue
   }
-  const { sharpness, fingerprint, reasons } = await inspect(file, type)
+  const { sharpness, faces, fingerprint, reasons } = await inspect(file, type)
   const notes = [reasons.join(', ') || 'passes']
   if (sharpness !== undefined) notes.push(`sharpness ${sharpness.toFixed(0)}`)
+  if (faces) notes.push(faces.length ? `face width ${faces.map((f) => `${(f * 100).toFixed(0)}%`).join(' + ')}` : 'no face')
   if (fingerprint) {
     const [closest] = seen
       .map((other) => ({ path: other.path, bits: [...fingerprint].filter((bit, i) => bit !== other.fingerprint[i]).length }))
