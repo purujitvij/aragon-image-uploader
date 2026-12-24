@@ -1,14 +1,17 @@
 import heicDecode from 'heic-decode'
-import sharp from 'sharp'
+import sharp, { type Sharp } from 'sharp'
 import type { ImageType } from './imageType.ts'
+import { sharpness } from './sharpness.ts'
 
 const MIN_SIDE = 512
+const MIN_SHARPNESS = 60
 const MAX_PIXELS = 50_000_000 // just above a 48 MP phone photo, which already unpacks to about 200 MB
 
 export interface Inspection {
   width: number | null
   height: number | null
   reasons: string[] // why the image is rejected; empty means accepted
+  sharpness?: number // missing when the image was rejected before this was measured
   jpeg?: Buffer // the converted file, when the upload was HEIC
 }
 
@@ -24,8 +27,8 @@ async function inspectJpegOrPng(file: Buffer): Promise<Inspection> {
   const image = sharp(file, { failOn: 'error', limitInputPixels: false }) // checkSize does the limiting
   const { width, height } = (await image.metadata()).autoOrient
   const reasons = checkSize(width, height)
-  if (!reasons.length) await image.stats() // reads every pixel, so a file that was cut short fails here
-  return { width, height, reasons }
+  if (reasons.length) return { width, height, reasons }
+  return { width, height, ...(await checkContent(image)) }
 }
 
 // sharp's prebuilt binaries can't read HEIC, so libheif (as WebAssembly) unpacks it and sharp writes the JPEG.
@@ -40,8 +43,10 @@ async function inspectHeic(file: Buffer): Promise<Inspection> {
 
     // Converted even when it's too small: most browsers can't show HEIC, and rejected images need a preview too.
     const { data } = await images[0]!.decode()
-    const jpeg = await sharp(data, { raw: { width, height, channels: 4 } }).removeAlpha().jpeg({ quality: 90 }).toBuffer()
-    return { width, height, reasons, jpeg }
+    const image = sharp(data, { raw: { width, height, channels: 4 } }).removeAlpha()
+    const jpeg = await image.clone().jpeg({ quality: 90 }).toBuffer()
+    if (reasons.length) return { width, height, reasons, jpeg }
+    return { width, height, jpeg, ...(await checkContent(image)) }
   } finally {
     images.dispose()
   }
@@ -61,6 +66,11 @@ function isCutShort(file: Buffer) {
     start += length
   }
   return false
+}
+
+async function checkContent(image: Sharp) {
+  const score = await sharpness(image)
+  return { sharpness: score, reasons: score < MIN_SHARPNESS ? ['BLURRY'] : [] }
 }
 
 function checkSize(width: number, height: number) {

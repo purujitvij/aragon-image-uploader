@@ -42,6 +42,14 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 | `RESOLUTION_TOO_LOW` | The short side is under 512 px |
 | `RESOLUTION_TOO_HIGH` | Over 50 megapixels. A safety limit, checked before the image is unpacked into memory |
 | `UNREADABLE` | The file is damaged or incomplete |
+| `BLURRY` | Sharpness score under 60. In a 15-photo sample, clearly blurred or shaken copies scored 29 or less and untouched photos 206 or more |
+
+To see how your own photos score before changing a threshold (nothing is uploaded):
+
+```sh
+cd server
+npm run scores -- ~/Pictures/test/*
+```
 
 ## Decisions
 
@@ -52,6 +60,7 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 - **One timestamp covers crashes and retries.** Claiming an image moves its `run_after` two minutes ahead, so if the worker dies the image frees itself. Errors such as a storage outage use the same field as a retry delay, and the third failure is final.
 - **A slow worker can't undo a newer result.** Results are only saved if the attempt number still matches.
 - **HEIC is converted by libheif, then sharp.** sharp's prebuilt binaries can't read HEIC. The JPEG replaces the original, since most browsers can't show HEIC.
+- **Blur is the variance of the Laplacian, adjusted for real photos.** Contrast is evened out first, so dark photos aren't mistaken for blurry ones. Each direction is scored separately, which catches camera shake. The image is scored in tiles, so a sharp person in front of a blurred background passes.
 - **Files refused at the door are never stored.** An unsupported type or a bad size gets a 4xx, and nothing is written to the bucket or the database.
 - **The file's signature decides its type.** The name and `Content-Type` come from the client, so neither is trusted, and storage keys are generated.
 - **Private bucket, signed links.** Links expire after an hour.
@@ -62,5 +71,6 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 
 - No sign-in: anyone who can reach the API can list and delete images.
 - Rate limits are counted per process.
+- Blur is judged on the whole picture, so a blurry face passes if something else in the photo is sharp.
 - Converted HEICs lose their wide-colour profile, so vivid colours can look slightly duller.
-- The largest HEICs (48 MP) take about 1.5 s and 1 GB of memory each, so size worker machines for that.
+- The largest HEICs (48 MP) take about 3 s and 1.3 GB of memory each, so size worker machines for that.
