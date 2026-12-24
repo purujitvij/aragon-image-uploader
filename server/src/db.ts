@@ -2,7 +2,12 @@ import knex from 'knex'
 import { config } from './config.ts'
 import type { ImageType } from './imageType.ts'
 
-export const db = knex({ client: 'pg', connection: config.DATABASE_URL, pool: { min: 0, max: 10 } })
+export const db = knex({
+  client: 'pg',
+  // As an object, so that pg reads the string. Knex's own older parser ignores uselibpqcompat, and Supabase then refuses.
+  connection: { connectionString: config.DATABASE_URL },
+  pool: { min: 0, max: 10 },
+})
 
 export const STATUSES = ['pending', 'processing', 'accepted', 'rejected', 'failed'] as const
 
