@@ -2,6 +2,36 @@
 
 Upload photos and see them sorted into Accepted or Rejected, with the reasons.
 
+## How it works
+
+The page, the API and the worker are separate programs. This is what happens to one photo:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Page as Page<br/>React
+    participant API as API<br/>Express
+    participant S3 as S3 storage<br/>private bucket
+    participant DB as Postgres<br/>also the queue
+    participant Worker as Worker<br/>Node, one or more
+
+    Page->>API: upload
+    Note over API: real type, size
+    API->>S3: save the file
+    API->>DB: add a row, status "pending"
+    API-->>Page: 202, being checked
+    Worker->>DB: claim the photo that has waited longest
+    Worker->>S3: read the file
+    Note over Worker: resolution, blur, faces
+    Worker->>S3: store a JPEG, if it was a HEIC
+    Worker->>DB: compare with accepted photos, save the result
+    loop every second, until done
+        Page->>API: any results?
+        API-->>Page: status, reasons, signed link
+    end
+    Page->>S3: load the preview from the link
+```
+
 ## Run it
 
 Needs Node 26+, Postgres and an S3-compatible bucket (this project uses Supabase for both).
