@@ -1,8 +1,11 @@
+import type { Knex } from 'knex'
 import { db, type ImageRow } from './db.ts'
 import { inspect } from './inspect.ts'
 import { deleteObject, getObject, putObject } from './storage.ts'
 
 const MAX_ATTEMPTS = 3
+const MAX_DIFFERENT_BITS = 8 // of 64. Up to this many, two fingerprints count as the same picture
+const ACCEPT_LOCK = 1 // any number, as long as nothing else in this database uses it
 
 /** Processes the image that has waited longest. Returns false when there is nothing to do. */
 export async function processNext(): Promise<boolean> {
@@ -43,17 +46,34 @@ async function claim(): Promise<ImageRow | undefined> {
 }
 
 // Matching on "attempts" means a worker that was presumed dead can't overwrite the result of its replacement.
-const finish = (job: ImageRow, changes: object) =>
-  db('app.images').where({ id: job.id, status: 'processing', attempts: job.attempts }).update(changes)
+const finish = (job: ImageRow, changes: object, connection: Knex = db) =>
+  connection('app.images').where({ id: job.id, status: 'processing', attempts: job.attempts }).update(changes)
+
+const rejected = (reasons: string[]) => ({ status: 'rejected', rejection_reasons: reasons })
+
+// Accepting happens one at a time. Otherwise two similar photos processed at the same moment would
+// each find no match, and both get in. The lock is released when the transaction ends.
+// ponytail: compares with every accepted image, about 0.15 s per million. Past that, use pgvector's Hamming index.
+const acceptUnlessSimilar = (job: ImageRow, changes: object, fingerprint: string) =>
+  db.transaction(async (trx) => {
+    await trx.raw('select pg_advisory_xact_lock(?)', [ACCEPT_LOCK])
+    const similar = await trx('app.images')
+      .where({ status: 'accepted' })
+      .whereRaw('bit_count(fingerprint # ?::bit(64)) <= ?', [fingerprint, MAX_DIFFERENT_BITS])
+      .first('id')
+    const verdict = similar ? rejected(['TOO_SIMILAR']) : { status: 'accepted', fingerprint }
+    return finish(job, { ...changes, ...verdict }, trx)
+  })
 
 async function run(job: ImageRow) {
-  const { width, height, reasons, jpeg } = await inspect(await getObject(job.storage_key), job.mime_type)
-  const result = { width, height, rejection_reasons: reasons, status: reasons.length ? 'rejected' : 'accepted' }
-  if (!jpeg) return void (await finish(job, result))
+  const { width, height, reasons, fingerprint, jpeg } = await inspect(await getObject(job.storage_key), job.mime_type)
+  const save = (changes: object) =>
+    fingerprint ? acceptUnlessSimilar(job, changes, fingerprint) : finish(job, { ...changes, ...rejected(reasons) })
+  if (!jpeg) return void (await save({ width, height }))
 
   const storage_key = `converted/${job.id}-${job.attempts}.jpg`
   await putObject(storage_key, jpeg, 'image/jpeg')
-  const saved = await finish(job, { ...result, storage_key, mime_type: 'image/jpeg', size_bytes: jpeg.length })
+  const saved = await save({ width, height, storage_key, mime_type: 'image/jpeg', size_bytes: jpeg.length })
   // Not saved means the image was deleted or taken over while we worked, so our copy is the one to drop.
   await deleteObject(saved ? job.storage_key : storage_key)
 }

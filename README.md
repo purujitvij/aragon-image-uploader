@@ -43,6 +43,7 @@ Errors look like `{ "error": { "code": "UNSUPPORTED_TYPE", "message": "..." } }`
 | `RESOLUTION_TOO_HIGH` | Over 50 megapixels. A safety limit, checked before the image is unpacked into memory |
 | `UNREADABLE` | The file is damaged or incomplete |
 | `BLURRY` | Sharpness score under 60. In a 15-photo sample, clearly blurred or shaken copies scored 29 or less and untouched photos 206 or more |
+| `TOO_SIMILAR` | The fingerprint differs from an accepted image's in 8 bits or fewer, out of 64. In testing, no two different photos came that close in about 35,000 pairs |
 
 To see how your own photos score before changing a threshold (nothing is uploaded):
 
@@ -61,6 +62,9 @@ npm run scores -- ~/Pictures/test/*
 - **A slow worker can't undo a newer result.** Results are only saved if the attempt number still matches.
 - **HEIC is converted by libheif, then sharp.** sharp's prebuilt binaries can't read HEIC. The JPEG replaces the original, since most browsers can't show HEIC.
 - **Blur is the variance of the Laplacian, adjusted for real photos.** Contrast is evened out first, so dark photos aren't mistaken for blurry ones. Each direction is scored separately, which catches camera shake. The image is scored in tiles, so a sharp person in front of a blurred background passes.
+- **Similar photos are found with a perceptual hash (pHash).** Resized, recompressed, recoloured or lightly trimmed copies still match. The more common dHash gave false matches on plain photos such as skies.
+- **Accepting an image takes a short database lock.** Otherwise two similar photos processed at the same moment would each find no match, and both would be accepted.
+- **Fingerprints are compared with a plain scan.** That takes about 0.15 s per million images and needs no extension. pgvector's Hamming index is the next step.
 - **Files refused at the door are never stored.** An unsupported type or a bad size gets a 4xx, and nothing is written to the bucket or the database.
 - **The file's signature decides its type.** The name and `Content-Type` come from the client, so neither is trusted, and storage keys are generated.
 - **Private bucket, signed links.** Links expire after an hour.
@@ -72,5 +76,7 @@ npm run scores -- ~/Pictures/test/*
 - No sign-in: anyone who can reach the API can list and delete images.
 - Rate limits are counted per process.
 - Blur is judged on the whole picture, so a blurry face passes if something else in the photo is sharp.
+- Copies cropped by about 5% or more on each side often get through, and mirrored copies always do.
+- When similar photos are uploaded together, the first one processed is kept, which may not be the best one.
 - Converted HEICs lose their wide-colour profile, so vivid colours can look slightly duller.
 - The largest HEICs (48 MP) take about 3 s and 1.3 GB of memory each, so size worker machines for that.

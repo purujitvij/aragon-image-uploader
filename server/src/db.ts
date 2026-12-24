@@ -16,6 +16,7 @@ export interface ImageRow {
   height: number | null
   status: (typeof STATUSES)[number]
   rejection_reasons: string[]
+  fingerprint: string | null
   attempts: number
   run_after: Date
   created_at: Date

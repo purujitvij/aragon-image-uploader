@@ -6,6 +6,7 @@ import sharp from 'sharp'
 import { db } from '../src/db.ts'
 import { processNext } from '../src/queue.ts'
 import { fakeS3, hooks, objects, outage } from './fakeS3.ts'
+import { scene } from './scene.ts'
 
 // Big enough to be stored as a grid of tiles, like a phone photo. Small HEICs fail differently when damaged.
 const heic = await readFile(new URL('./fixtures/photo.heic', import.meta.url))
@@ -178,4 +179,74 @@ test('a worker that lost its claim cannot overwrite the newer result', async () 
   await processNext()
   assert.equal((await get(id)).status, 'rejected')
   assert.deepEqual([...objects.keys()], [`/images/originals/${id}`])
+})
+
+const picture = (seed: number) => scene(1200, 900, seed).flatten({ background: '#888' }).png().toBuffer()
+const outcome = async (id: string) => {
+  const { status, rejection_reasons } = await get(id)
+  return [status, ...rejection_reasons].join(' ')
+}
+
+test('edited copies of an accepted photo are rejected as too similar', async () => {
+  const original = await picture(1)
+  const first = await queue(original, 'image/png')
+  await processNext()
+  assert.equal(await outcome(first), 'accepted')
+
+  const copies = {
+    'the same file': sharp(original),
+    'smaller and recompressed': sharp(original).resize(800).jpeg({ quality: 50 }),
+    'brightened': sharp(original).linear(1.2, 10),
+    'black and white': sharp(original).greyscale(),
+    'trimmed slightly': sharp(original).extract({ left: 20, top: 15, width: 1160, height: 870 }),
+  }
+  for (const [name, copy] of Object.entries(copies)) {
+    const id = await queue(await copy.toBuffer())
+    await processNext()
+    assert.equal(await outcome(id), 'rejected TOO_SIMILAR', name)
+  }
+})
+
+test('different photos do not count as similar', async () => {
+  for (let seed = 1; seed <= 5; seed++) {
+    const id = await queue(await picture(seed), 'image/png')
+    await processNext()
+    assert.equal(await outcome(id), 'accepted', `picture ${seed}`)
+  }
+})
+
+test('a phone photo stored sideways matches its upright copy', async () => {
+  const upright = await picture(1)
+  const sideways = await sharp(await sharp(upright).rotate(-90).toBuffer()).withMetadata({ orientation: 6 }).jpeg().toBuffer()
+  await queue(upright, 'image/png')
+  const copy = await queue(sideways)
+  await processNext()
+  await processNext()
+  assert.equal(await outcome(copy), 'rejected TOO_SIMILAR')
+})
+
+test('a HEIC matches its JPEG copy', async () => {
+  const first = await queue(heic, 'image/heic')
+  await processNext()
+  const copy = await queue(objects.get(`/images/${(await get(first)).storage_key}`)!.body)
+  await processNext()
+  assert.equal(await outcome(copy), 'rejected TOO_SIMILAR')
+})
+
+test('of several similar photos processed at the same moment, exactly one is accepted', async () => {
+  const body = await picture(1)
+  const ids = await Promise.all(Array.from({ length: 6 }, () => queue(body, 'image/png')))
+  await Promise.all(ids.map(() => processNext()))
+  const outcomes = await Promise.all(ids.map(outcome))
+  assert.deepEqual(outcomes.sort(), ['accepted', ...Array(5).fill('rejected TOO_SIMILAR')])
+})
+
+test('once the accepted photo is deleted, a similar one is welcome again', async () => {
+  const body = await picture(1)
+  const first = await queue(body, 'image/png')
+  await processNext()
+  await db('app.images').where({ id: first }).delete()
+  const second = await queue(body, 'image/png')
+  await processNext()
+  assert.equal(await outcome(second), 'accepted')
 })

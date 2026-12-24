@@ -1,8 +1,8 @@
 import sharp from 'sharp'
 
-// A made-up picture with edges of every size, angle and shade, like a photo has. The same every time.
-export function scene(width = 1600, height = 1200) {
-  let seed = 1
+// A made-up picture with edges of every size, angle and shade, like a photo has.
+// The same seed always gives the same picture.
+export function scene(width = 1600, height = 1200, seed = 1) {
   const random = (max: number) => ((seed = (seed * 48271) % 2147483647) / 2147483647) * max
   const shapes = Array.from({ length: 500 }, () => {
     const [x, y, size] = [random(width), random(height), 10 + random(height / 8)]

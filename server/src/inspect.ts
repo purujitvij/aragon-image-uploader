@@ -1,5 +1,6 @@
 import heicDecode from 'heic-decode'
 import sharp, { type Sharp } from 'sharp'
+import { fingerprint } from './fingerprint.ts'
 import type { ImageType } from './imageType.ts'
 import { sharpness } from './sharpness.ts'
 
@@ -12,6 +13,7 @@ export interface Inspection {
   height: number | null
   reasons: string[] // why the image is rejected; empty means accepted
   sharpness?: number // missing when the image was rejected before this was measured
+  fingerprint?: string // only for images that pass, to compare with the ones already accepted
   jpeg?: Buffer // the converted file, when the upload was HEIC
 }
 
@@ -24,7 +26,7 @@ export async function inspect(file: Buffer, type: ImageType): Promise<Inspection
 }
 
 async function inspectJpegOrPng(file: Buffer): Promise<Inspection> {
-  const image = sharp(file, { failOn: 'error', limitInputPixels: false }) // checkSize does the limiting
+  const image = sharp(file, { autoOrient: true, failOn: 'error', limitInputPixels: false }) // checkSize does the limiting
   const { width, height } = (await image.metadata()).autoOrient
   const reasons = checkSize(width, height)
   if (reasons.length) return { width, height, reasons }
@@ -70,7 +72,8 @@ function isCutShort(file: Buffer) {
 
 async function checkContent(image: Sharp) {
   const score = await sharpness(image)
-  return { sharpness: score, reasons: score < MIN_SHARPNESS ? ['BLURRY'] : [] }
+  if (score < MIN_SHARPNESS) return { sharpness: score, reasons: ['BLURRY'] }
+  return { sharpness: score, reasons: [], fingerprint: await fingerprint(image) }
 }
 
 function checkSize(width: number, height: number) {
