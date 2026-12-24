@@ -92,18 +92,21 @@ const listQuery = z.object({
   status: z.enum(STATUSES).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   cursor: z.uuid().optional(),
+  // Comma-separated. Lets a client poll just the images it is waiting for.
+  ids: z.string().transform((ids) => ids.split(',')).pipe(z.array(z.uuid()).max(100)).optional(),
 })
 
 images.get('/', async (req, res) => {
   const query = listQuery.safeParse(req.query)
   if (!query.success) throw new HttpError(400, 'INVALID_QUERY', z.prettifyError(query.error))
-  const { status, limit, cursor } = query.data
+  const { status, limit, cursor, ids } = query.data
 
   // Keyset paging: page 1,000 costs the same as page 1, and new uploads don't shift the pages.
   const rows = await db<ImageRow>('app.images')
     .modify((q) => {
       if (status) q.where({ status })
       if (cursor) q.where('id', '<', cursor)
+      if (ids) q.whereIn('id', ids)
     })
     .orderBy('id', 'desc')
     .limit(limit + 1)

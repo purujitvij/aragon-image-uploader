@@ -15,11 +15,18 @@ npm run dev             # API on http://localhost:3000
 npm run worker          # in a second terminal; start more to process faster
 ```
 
-Tests need a local Postgres with a database called `aragon_image_uploader_test`:
+```sh
+cd web                  # in a third terminal
+npm install
+npm run dev             # the page, on http://localhost:5173
+```
+
+The page calls `/api` on its own address, and Vite passes that on to the API. In production, serve `web/dist` and the API from one domain.
+
+Run `npm test` in `server` or `web`. The server tests need a local Postgres with a database called `aragon_image_uploader_test`:
 
 ```sh
 createdb aragon_image_uploader_test
-npm test
 ```
 
 ## API
@@ -28,6 +35,7 @@ npm test
 |---|---|
 | `POST /api/images` (multipart, one file in `image`) | `202` with the new image and a `Location` to poll |
 | `GET /api/images?status=&limit=&cursor=` | `200` with `{ data, nextCursor }`, newest first |
+| `GET /api/images?ids=` | The same, for up to 100 comma-separated ids. The page uses it to follow the photos being checked |
 | `GET /api/images/:id` | `200`, or `404` |
 | `DELETE /api/images/:id` | `204`, or `404` |
 
@@ -58,6 +66,8 @@ npm run scores -- ~/Pictures/test/*
 
 ## Decisions
 
+### Server
+
 - **One file per request.** Each file gets its own status code, progress and retry, so one bad file can't fail a batch.
 - **202, then poll.** The request only does the cheap checks (file signature and size). Decoding and face detection are slow, so they happen outside it.
 - **The images table is the queue.** `status = 'pending'` is the backlog, so there is no second system to run or keep in sync.
@@ -78,10 +88,22 @@ npm run scores -- ~/Pictures/test/*
 - **Uploads pass through the API.** Simple, and files are checked before they are stored, but each upload uses up to 15 MB of memory. Presigned uploads straight to S3 are the next step for scale.
 - **Tables live in the `app` schema.** Supabase publishes `public` over its REST API, so nothing is kept there.
 
+### Web
+
+- **One list, one reducer.** Every photo is in one array with a `phase`, and the sections are filters over it, so a photo can't be in two places. `photosReducer` is a pure function, which is what the tests cover.
+- **React hooks, no state library.** One hook, `usePhotos`, owns the list, the uploads and the polling. The components only draw.
+- **Files are checked in the browser first.** A wrong type or size is rejected at once, without using any bandwidth. The server repeats the check on the file's contents, because the browser can only go by the name and the type it reports.
+- **Three uploads at a time.** Each has its own progress and retry.
+- **One poll a second, only while something is being checked.** A single request covers up to 100 photos. Server-sent events would save requests, at the cost of a way for workers to notify the API.
+- **Previews appear straight away**, from the file on disk. Browsers that can't show HEIC get the file type until the converted JPEG is ready.
+- **Refused and failed are different.** Rejected photos say what to change. Failed ones, such as when the connection drops, offer "Try again" and keep the file.
+
 ## Known limits
 
 - No sign-in: anyone who can reach the API can list and delete images.
 - Rate limits are counted per process.
+- Files refused before they are stored (wrong type or size) disappear from Rejected when the page is refreshed.
+- The page shows the newest 100 photos and loads older ones on request, so its counts cover only what is loaded.
 - Blur is judged on the whole picture, so a blurry face passes if something else in the photo is sharp.
 - Pets, dolls and people in posters can count as faces.
 - Copies cropped by about 5% or more on each side often get through, and mirrored copies always do.

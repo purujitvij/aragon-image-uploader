@@ -171,8 +171,15 @@ test('the list is newest first, filters by status, and pages without gaps', asyn
   assert.equal(second.nextCursor, null)
 })
 
+test('the list can be narrowed to certain ids, leaving out any that are gone', async () => {
+  const ids: string[] = []
+  for (let i = 0; i < 3; i++) ids.push(((await (await upload(jpeg)).json()) as any).id)
+  const body: any = await (await fetch(`${base}?ids=${ids[0]},${ids[2]},${crypto.randomUUID()}`)).json()
+  assert.deepEqual(body.data.map((i: any) => i.id), [ids[2], ids[0]])
+})
+
 test('a bad list query is a 400', async () => {
-  for (const query of ['status=nope', 'limit=0', 'limit=1000', 'cursor=abc']) {
+  for (const query of ['status=nope', 'limit=0', 'limit=1000', 'cursor=abc', 'ids=abc', 'ids=']) {
     assert.equal((await fetch(`${base}?${query}`)).status, 400, query)
   }
 })

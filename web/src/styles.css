@@ -1,0 +1,130 @@
+:root {
+  --table: #e3eaee; /* a light table, switched on */
+  --paper: #f8fafb;
+  --film: #1a1e23;
+  --film-raised: #2b3138;
+  --soft: #525d68; /* quiet text on the table */
+  --film-soft: #b4bec7; /* quiet text on film */
+  --wax-yellow: #ffd02e;
+  --wax-red: #d8262c;
+
+  font: 400 1rem/1.5 'Archivo Variable', system-ui, sans-serif;
+  color: var(--film);
+  background: var(--table);
+}
+
+* { box-sizing: border-box; margin: 0; }
+ul { padding: 0; list-style: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid #1f5fd0; outline-offset: 2px; }
+
+.visually-hidden, .dropzone input {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+
+/* Layout: adding stays in reach on the left while the results grow on the right. */
+main {
+  display: grid; grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 4rem);
+  max-width: 82rem; margin: 0 auto; padding: clamp(1.25rem, 4vw, 3.5rem);
+}
+.add { position: sticky; top: clamp(1.25rem, 4vw, 3.5rem); align-self: start; display: grid; gap: 1rem; }
+.results { display: grid; gap: 2.5rem; align-content: start; }
+.results > .button { justify-self: center; }
+
+/* One typeface, three widths: wide for headings, normal for reading, narrow for file details. */
+h1 { font-size: clamp(2.25rem, 4.2vw, 3.25rem); font-weight: 800; font-stretch: 118%; line-height: 1; letter-spacing: -0.03em; text-wrap: balance; }
+h2 { font-size: 1.375rem; font-weight: 750; font-stretch: 115%; line-height: 1.2; letter-spacing: -0.01em; }
+h2 span { margin-left: 0.25em; font-weight: 400; font-variant-numeric: tabular-nums; opacity: 0.7; }
+h3 { font-size: 1.0625rem; font-weight: 700; line-height: 1.3; }
+.name { display: block; overflow: hidden; font-size: 0.8125rem; font-stretch: 85%; text-overflow: ellipsis; white-space: nowrap; }
+.rules { font-size: 0.875rem; color: var(--soft); }
+
+.button {
+  display: inline-block; padding: 0.7rem 1.25rem; border: 0; border-radius: 6px;
+  font-weight: 650; color: #fff; background: var(--film);
+}
+.button:hover, .dropzone:hover .button { background: #000; }
+
+/* The corners of a viewfinder. */
+.dropzone {
+  --corner: 1.5rem; --line: 3px; --ink: var(--film);
+  position: relative; display: grid; gap: 0.75rem; justify-items: center; align-content: center;
+  min-height: 11.5rem; padding: 1.5rem; text-align: center; cursor: pointer;
+  background:
+    linear-gradient(var(--ink) 0 0) 0 0 / var(--corner) var(--line), linear-gradient(var(--ink) 0 0) 0 0 / var(--line) var(--corner),
+    linear-gradient(var(--ink) 0 0) 100% 0 / var(--corner) var(--line), linear-gradient(var(--ink) 0 0) 100% 0 / var(--line) var(--corner),
+    linear-gradient(var(--ink) 0 0) 0 100% / var(--corner) var(--line), linear-gradient(var(--ink) 0 0) 0 100% / var(--line) var(--corner),
+    linear-gradient(var(--ink) 0 0) 100% 100% / var(--corner) var(--line), linear-gradient(var(--ink) 0 0) 100% 100% / var(--line) var(--corner),
+    var(--paper);
+  background-repeat: no-repeat; transition: background-size 0.15s;
+}
+.dropzone:hover { --corner: 2.25rem; }
+.dropzone[data-over='true'] { --corner: 3rem; background-color: var(--wax-yellow); }
+.dropzone:has(:focus-visible) { outline: 3px solid #1f5fd0; outline-offset: 4px; }
+
+.problem { padding: 0.75rem 1rem; border-left: 4px solid var(--wax-red); background: var(--paper); }
+.problem button, .actions button { padding: 0.25rem 0; border: 0; background: none; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+
+.frame { position: relative; display: grid; aspect-ratio: 1; overflow: hidden; background: var(--film-raised); }
+.frame > * { grid-area: 1 / 1; width: 100%; height: 100%; }
+.frame img { min-height: 0; object-fit: cover; object-position: 50% 15%; } /* faces are near the top of most photos */
+.no-preview { display: grid; place-content: end start; padding: 0.375rem 0.5rem; font-size: 0.8125rem; font-weight: 650; color: var(--film-soft); text-transform: uppercase; }
+
+/* In progress */
+.in-progress { margin-top: 0.5rem; }
+.in-progress ul { display: grid; gap: 0.75rem; max-height: 45vh; margin-top: 0.75rem; overflow-y: auto; }
+.in-progress li { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: 0.75rem; align-items: center; }
+.status { display: block; font-size: 0.875rem; color: var(--soft); }
+[data-phase='failed'] .status { color: #a8161c; }
+.actions { display: flex; gap: 1rem; font-size: 0.875rem; }
+progress { display: block; width: 100%; height: 4px; margin-top: 0.25rem; border: 0; appearance: none; background: #c5d0d7; }
+progress::-webkit-progress-bar { background: #c5d0d7; }
+progress::-webkit-progress-value { background: var(--film); transition: width 0.2s; }
+progress::-moz-progress-bar { background: var(--film); }
+[data-phase='checking'] .frame::after { content: ''; background: linear-gradient(transparent 35%, #fff9 50%, transparent 65%) 0 0 / 100% 300%; animation: scan 1.4s linear infinite; }
+@keyframes scan { from { background-position: 0 100%; } to { background-position: 0 0; } }
+
+/* Accepted: a contact sheet */
+.sheet { padding: clamp(1rem, 2.5vw, 1.75rem); border-radius: 4px; color: #fff; background: var(--film); }
+.sheet > p { margin-top: 0.5rem; color: var(--film-soft); }
+.sheet ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 1.25rem 0.75rem; margin-top: 1.25rem; }
+.sheet li { position: relative; min-width: 0; }
+.sheet .name { margin-top: 0.375rem; color: var(--film-soft); }
+
+/* Rejected: loose frames, each with its reason */
+.rejected > p { margin-top: 0.5rem; color: var(--soft); }
+.rejected ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+.rejected li { position: relative; display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1rem; padding-right: 2.5rem; background: var(--paper); }
+.rejected .frame { min-height: 7rem; aspect-ratio: auto; }
+.rejected .frame > * { position: absolute; inset: 0; } /* the text sets the card's height, not the photo */
+.rejected .reason { align-self: center; padding: 0.75rem 0; }
+.rejected p { font-size: 0.9375rem; line-height: 1.4; }
+.rejected .name { margin-top: 0.375rem; color: var(--soft); }
+
+.remove { position: absolute; top: 0.375rem; right: 0.375rem; display: grid; place-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: 50%; }
+.remove svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; }
+.remove::before { content: ''; position: absolute; inset: -0.4rem; } /* easier to tap */
+.sheet .remove { color: #fff; background: #1a1e23cc; }
+.sheet .remove:hover { background: var(--wax-red); }
+.rejected .remove { color: var(--soft); background: none; }
+.rejected .remove:hover { color: #fff; background: var(--wax-red); }
+
+/* The wax pencil */
+.wax { padding: 4%; fill: none; stroke-width: 4; stroke-linecap: round; overflow: visible; pointer-events: none; }
+.wax-circle { stroke: var(--wax-yellow); }
+.wax-cross { stroke: var(--wax-red); }
+li:nth-child(3n + 2) .wax-circle { rotate: 75deg; }
+li:nth-child(3n) .wax-circle { rotate: 200deg; }
+.wax[data-fresh='true'] path { stroke-dasharray: 1; animation: draw 0.45s ease-out backwards; }
+.wax[data-fresh='true'] path + path { animation-delay: 0.2s; }
+@keyframes draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } to { stroke-dashoffset: 0; } }
+
+@media (max-width: 56rem) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .add { position: static; }
+  .in-progress ul { max-height: none; }
+  .dropzone { min-height: 9rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
